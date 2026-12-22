@@ -1,1059 +1,1296 @@
 
-// ==========================================
-// LLPS MUSIC — COMPLETE APP
-// Music player, offline library, lyrics, auth
-// Artist profiles: Travis Scott & Pop Smoke
-// ==========================================
+/* =========================================================
+   LLPS MUSIC — COMPLETE APP.JS
+   Keeps music, playlists and lyrics stored locally.
+   Supabase handles account authentication.
+========================================================= */
 
-// SUPABASE
-const SUPABASE_URL = 'https://obrywfeikgnetzycenvn.supabase.co';
-const SUPABASE_KEY = 'Psb_publishable_sCfE7J6Wxes9YEhouwo1Hg_fH759ITH';
+/* 1. SUPABASE CONFIGURATION
+   Keep your existing project URL and publishable key here.
+   Do not use a Supabase service-role key in browser code.
+*/
 
-const supabaseClient = window.supabase
-  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
-  : null;
+const SUPABASE_URL = "https://obrywfeikgnetzycenvn.supabase.co";
+const SUPABASE_KEY = "Psb_publishable_sCfE7J6Wxes9YEhouwo1Hg_fH759ITH";
 
-// ELEMENTS
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
+
+/* 2. ELEMENTS AND APP STATE */
+
 const $ = id => document.getElementById(id);
-const audio = $('audio');
+
+const audio = $("audio");
 
 let db;
 let songs = [];
-let lists = [];
-let view = 'all';
+let playlists = [];
+let currentPlaylist = "all";
+let currentSong = null;
+let currentIndex = -1;
 let queue = [];
-let current = null;
 let shuffle = false;
 let repeat = false;
-let audioURL = null;
-let lyricLines = [];
+let lyrics = [];
+let currentUser = null;
+let currentArtist = null;
 
-const lyricFiles = JSON.parse(localStorage.getItem('llps-lyrics') || '{}');
-
-// ARTIST INFORMATION
-const artists = {
-  'Travis Scott': {
-    genre: 'Hip-hop · Trap · Rap',
-    location: 'Houston, Texas',
-    listeners: '68,587,899',
-    updated: '21 December 2026',
-    spotify: 'https://open.spotify.com/artist/0Y5tJX1MQlPlqiwlOH1tJY',
-    image: 'https://imgix.ranker.com/user_node_img/3732/74635386/original/travis-scott-photo-u13?auto=format&dpr=2&fit=crop&fm=pjpg&q=60&w=650',
-    bio: 'Travis Scott is an American rapper, singer, songwriter and producer from Houston, Texas. Known for his atmospheric production, distinctive vocal style and ambitious musical projects, he has become one of the most influential figures in modern hip-hop. His discography includes Rodeo, Birds in the Trap Sing McKnight, ASTROWORLD and UTOPIA.'
+const ARTISTS = {
+  "Travis Scott": {
+    genre: "Hip-hop · Rap · Trap",
+    location: "Houston, Texas",
+    listeners: "68.6M",
+    listenerDate: "December 21, 2026",
+    bio: "Travis Scott is an American rapper, singer, songwriter and record producer known for his atmospheric production, distinctive vocal style and genre-blending sound. With acclaimed projects such as Rodeo, Birds in the Trap Sing McKnight and ASTROWORLD, he has become one of hip-hop's most influential artists.",
+    image: "https://data2.nssmag.com/images/galleries/28809/Travis-Scott-25.jpg",
+    banner: "https://data2.nssmag.com/images/galleries/28809/Travis-Scott-25.jpg",
+    spotify: "https://open.spotify.com/artist/0Y5tJX1MQlPlqiwlOH1tJY",
+    tracks: [
+      "goosebumps",
+      "SICKO MODE",
+      "HIGHEST IN THE ROOM",
+      "BUTTERFLY EFFECT",
+      "FE!N",
+      "I KNOW ?"
+    ]
   },
-  'Pop Smoke': {
-    genre: 'Brooklyn drill · Hip-hop · Rap',
-    location: 'Brooklyn, New York',
-    listeners: '15,157,903',
-    updated: '20 December 2026',
-    spotify: 'https://open.spotify.com/artist/0eDvMgVFoNV3TpwtrVCoTj',
-    image: 'https://images.universal-music.de/img/assets/517/517649/195/pop-smoke-2021.jpg',
-    bio: 'Pop Smoke was an American rapper from Brooklyn, New York, widely recognised for helping bring Brooklyn drill to a global audience. His deep, distinctive voice and energetic sound made him one of the defining artists of his generation. His music includes Welcome to the Party, Dior and the posthumously released album Shoot for the Stars, Aim for the Moon.'
+
+  "Pop Smoke": {
+    genre: "Brooklyn drill · Hip-hop",
+    location: "Brooklyn, New York",
+    listeners: "15.2M",
+    listenerDate: "December 20, 2026",
+    bio: "Pop Smoke was an American rapper and songwriter widely recognised for helping bring Brooklyn drill to a global audience. Known for his deep voice and unmistakable delivery, he released influential projects including Meet the Woo and Shoot for the Stars, Aim for the Moon.",
+    image: "https://images.universal-music.de/img/assets/498/498739/991/720/pop-smoke-2020.jpg",
+    banner: "https://images.universal-music.de/img/assets/498/498739/991/720/pop-smoke-2020.jpg",
+    spotify: "https://open.spotify.com/artist/0eDvMgVFoNV3TpwtrVCoTj",
+    tracks: [
+      "Dior",
+      "What You Know Bout Love",
+      "Mood Swings",
+      "For The Night",
+      "Hello",
+      "The Woo"
+    ]
   }
 };
 
-// DATABASE
-const request = r => new Promise((resolve, reject) => {
-  r.onsuccess = () => resolve(r.result);
-  r.onerror = () => reject(r.error);
-});
+/* 3. DATABASE */
 
-const store = (name, mode = 'readonly') =>
-  db.transaction(name, mode).objectStore(name);
-
-async function openDatabase() {
-  const r = indexedDB.open('llps', 1);
-
-  r.onupgradeneeded = () => {
-    const database = r.result;
-
-    if (!database.objectStoreNames.contains('songs')) {
-      database.createObjectStore('songs', {
-        keyPath: 'id',
-        autoIncrement: true
-      });
-    }
-
-    if (!database.objectStoreNames.contains('lists')) {
-      database.createObjectStore('lists', {
-        keyPath: 'id',
-        autoIncrement: true
-      });
-    }
-  };
-
-  db = await request(r);
+function requestResult(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
 }
 
-async function load() {
-  songs = await request(store('songs').getAll());
-  lists = await request(store('lists').getAll());
-  render();
-}
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("LLPSMusicDatabase", 1);
 
-// HELPERS
-function el(tag, text, props = {}) {
-  return Object.assign(
-    document.createElement(tag),
-    { textContent: text },
-    props
-  );
-}
+    request.onupgradeneeded = event => {
+      const database = event.target.result;
 
-function clock(time) {
-  return Number.isFinite(time)
-    ? `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`
-    : '0:00';
-}
-
-function visible() {
-  const query = ($('search')?.value || '').toLowerCase();
-  const playlist = lists.find(list => list.id === view);
-
-  return songs.filter(song =>
-    (
-      view === 'all' ||
-      (view === 'liked'
-        ? song.liked
-        : playlist?.songs?.includes(song.id))
-    ) &&
-    song.name.toLowerCase().includes(query)
-  );
-}
-
-// LIBRARY
-function render() {
-  if (!$('songs') || !$('lists')) return;
-
-  const navigation = [
-    ['all', 'All songs'],
-    ['liked', 'Liked songs'],
-    ...lists.map(list => [list.id, list.name])
-  ];
-
-  $('lists').replaceChildren(
-    ...navigation.map(([id, name]) =>
-      el('button', name, {
-        className: id === view ? 'sel' : '',
-        onclick: () => {
-          view = id;
-          render();
-        }
-      })
-    )
-  );
-
-  const inPlaylist = typeof view === 'number';
-
-  if ($('delList')) {
-    $('delList').hidden = !inPlaylist;
-  }
-
-  const shown = visible();
-
-  $('songs').replaceChildren(
-    ...shown.map(song => {
-      const row = el('div', '', {
-        className: 'row' + (song.id === current ? ' playing' : '')
-      });
-
-      const title = el('button', song.name, {
-        className: 't',
-        onclick: () => {
-          queue = shown.map(item => item.id);
-          play(song.id);
-        }
-      });
-
-      const like = el('button', song.liked ? '♥' : '♡', {
-        className: song.liked ? 'on' : '',
-        title: 'Like song',
-        onclick: async () => {
-          song.liked = !song.liked;
-          await request(store('songs', 'readwrite').put(song));
-          render();
-        }
-      });
-
-      row.append(title, like);
-
-      if (!inPlaylist && lists.length) {
-        const select = el('select', '', {
-          title: 'Add to playlist'
+      if (!database.objectStoreNames.contains("songs")) {
+        database.createObjectStore("songs", {
+          keyPath: "id",
+          autoIncrement: true
         });
-
-        select.append(
-          new Option('+', ''),
-          ...lists.map(list => new Option(list.name, list.id))
-        );
-
-        select.onchange = async () => {
-          const playlist = lists.find(
-            item => item.id === Number(select.value)
-          );
-
-          if (playlist && !playlist.songs.includes(song.id)) {
-            playlist.songs.push(song.id);
-            await request(store('lists', 'readwrite').put(playlist));
-          }
-
-          select.value = '';
-        };
-
-        row.append(select);
       }
 
-      row.append(
-        el('button', '✕', {
-          title: 'Remove song',
-          onclick: () => removeSong(song)
-        })
-      );
+      if (!database.objectStoreNames.contains("lists")) {
+        database.createObjectStore("lists", {
+          keyPath: "id",
+          autoIncrement: true
+        });
+      }
+    };
 
-      return row;
-    })
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function getAll(storeName) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(storeName, "readonly");
+    const request = transaction.objectStore(storeName).getAll();
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function addRecord(storeName, record) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(storeName, "readwrite");
+    const request = transaction.objectStore(storeName).add(record);
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function deleteRecord(storeName, id) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(storeName, "readwrite");
+    const request = transaction.objectStore(storeName).delete(id);
+
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function loadDatabase() {
+  db = await openDatabase();
+
+  songs = await getAll("songs");
+  playlists = await getAll("lists");
+
+  renderPlaylists();
+  renderSongs();
+}
+
+/* 4. PLAYLISTS */
+
+function renderPlaylists() {
+  const container = $("lists");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  const allButton = document.createElement("button");
+  allButton.textContent = "♫ All music";
+  allButton.className = currentPlaylist === "all" ? "sel" : "";
+  allButton.onclick = () => selectPlaylist("all");
+  container.appendChild(allButton);
+
+  playlists.forEach(list => {
+    const button = document.createElement("button");
+    button.textContent = "▤ " + list.name;
+    button.className =
+      String(currentPlaylist) === String(list.id) ? "sel" : "";
+
+    button.onclick = () => selectPlaylist(list.id);
+    container.appendChild(button);
+  });
+
+  const deleteButton = $("delList");
+
+  if (deleteButton) {
+    deleteButton.hidden =
+      currentPlaylist === "all" ||
+      !playlists.some(list => String(list.id) === String(currentPlaylist));
+  }
+}
+
+function selectPlaylist(id) {
+  currentPlaylist = id;
+  renderPlaylists();
+  renderSongs();
+}
+
+async function createPlaylist() {
+  const name = prompt("Enter a name for your playlist:");
+
+  if (!name || !name.trim()) return;
+
+  const id = await addRecord("lists", {
+    name: name.trim(),
+    createdAt: Date.now()
+  });
+
+  playlists = await getAll("lists");
+  currentPlaylist = id;
+
+  renderPlaylists();
+  renderSongs();
+}
+
+async function removePlaylist() {
+  if (currentPlaylist === "all") return;
+
+  const selected = playlists.find(
+    list => String(list.id) === String(currentPlaylist)
   );
 
-  if (!shown.length) {
-    $('songs').append(
-      el(
-        'p',
-        songs.length
-          ? 'No songs found.'
-          : 'Add music to start building your library.',
-        { className: 'empty' }
-      )
-    );
+  if (!selected) return;
+
+  if (!confirm(`Delete "${selected.name}"? Your imported songs will remain.`)) {
+    return;
   }
+
+  await deleteRecord("lists", selected.id);
+
+  playlists = await getAll("lists");
+  currentPlaylist = "all";
+
+  renderPlaylists();
+  renderSongs();
+}
+
+/* 5. MUSIC LIBRARY */
+
+function getVisibleSongs() {
+  const search = ($("search")?.value || "").toLowerCase().trim();
+
+  return songs.filter(song => {
+    const matchesSearch =
+      song.name.toLowerCase().includes(search) ||
+      song.artist.toLowerCase().includes(search);
+
+    const matchesPlaylist =
+      currentPlaylist === "all" ||
+      (song.playlists || []).includes(Number(currentPlaylist));
+
+    return matchesSearch && matchesPlaylist;
+  });
+}
+
+function renderSongs() {
+  const container = $("songs");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  const visibleSongs = getVisibleSongs();
+
+  if (!visibleSongs.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = songs.length
+      ? "No music found in this playlist."
+      : "Your library is empty. Add music to get started.";
+
+    container.appendChild(empty);
+    return;
+  }
+
+  visibleSongs.forEach(song => {
+    const row = document.createElement("div");
+    row.className =
+      "row" + (currentSong?.id === song.id ? " playing" : "");
+
+    const playButton = document.createElement("button");
+    playButton.className = "t";
+    playButton.textContent =
+      song.name + " — " + (song.artist || "Unknown artist");
+
+    playButton.onclick = () => playSong(song);
+
+    const playlistSelect = document.createElement("select");
+    playlistSelect.title = "Add this song to a playlist";
+
+    const defaultOption = document.createElement("option");
+    defaultOption.value = "";
+    defaultOption.textContent = "+ List";
+    playlistSelect.appendChild(defaultOption);
+
+    playlists.forEach(list => {
+      const option = document.createElement("option");
+      option.value = list.id;
+      option.textContent = list.name;
+      playlistSelect.appendChild(option);
+    });
+
+    playlistSelect.onchange = async () => {
+      const listId = Number(playlistSelect.value);
+      if (!listId) return;
+
+      song.playlists = song.playlists || [];
+
+      if (!song.playlists.includes(listId)) {
+        song.playlists.push(listId);
+        await updateSong(song);
+      }
+
+      playlistSelect.value = "";
+      renderSongs();
+    };
+
+    const removeButton = document.createElement("button");
+    removeButton.textContent = "×";
+    removeButton.title = "Remove song";
+
+    removeButton.onclick = () => removeSong(song);
+
+    row.append(playButton, playlistSelect, removeButton);
+    container.appendChild(row);
+  });
+}
+
+async function updateSong(song) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("songs", "readwrite");
+    const request = transaction.objectStore("songs").put(song);
+
+    request.onsuccess = resolve;
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function importMusic(files) {
+  const audioFiles = [...files].filter(file =>
+    file.type.startsWith("audio/")
+  );
+
+  if (!audioFiles.length) return;
+
+  showMessage("Importing music...");
+
+  for (const file of audioFiles) {
+    await addRecord("songs", {
+      name: file.name.replace(/\.[^/.]+$/, ""),
+      artist: "Unknown artist",
+      file,
+      playlists: [],
+      addedAt: Date.now()
+    });
+  }
+
+  songs = await getAll("songs");
+  renderSongs();
+
+  showMessage(`${audioFiles.length} song(s) added to your library.`);
 }
 
 async function removeSong(song) {
-  if (typeof view === 'number') {
-    const playlist = lists.find(item => item.id === view);
-    if (!playlist) return;
+  if (!confirm(`Remove "${song.name}" from your library?`)) return;
 
-    playlist.songs = playlist.songs.filter(id => id !== song.id);
-    await request(store('lists', 'readwrite').put(playlist));
-  } else {
-    if (!confirm(`Remove "${song.name}" from LLPS? Your original file will not be deleted.`)) {
-      return;
-    }
-
-    await request(store('songs', 'readwrite').delete(song.id));
+  if (currentSong?.id === song.id) {
+    stopPlayback();
   }
 
-  if (current === song.id) {
-    audio.pause();
-    audio.removeAttribute('src');
-    current = null;
-    $('now').textContent = 'Nothing playing';
-  }
+  await deleteRecord("songs", song.id);
 
-  await load();
+  songs = await getAll("songs");
+  renderSongs();
 }
 
-// MUSIC IMPORT
-async function addFiles(files) {
-  const audioFiles = [...files].filter(file =>
-    file.type.startsWith('audio/') ||
-    /\.(mp3|m4a|flac|wav|ogg|opus|aac)$/i.test(file.name)
-  );
+function showMessage(message) {
+  const element = $("msg");
+  if (element) element.textContent = message;
+}
 
-  if (!audioFiles.length) {
-    $('msg').textContent = 'No supported audio files found.';
+/* 6. AUDIO PLAYER */
+
+function playSong(song) {
+  if (!song?.file) return;
+
+  if (currentSong?.id === song.id && !audio.paused) {
+    audio.pause();
     return;
   }
 
-  try {
-    for (const file of audioFiles) {
-      await request(
-        store('songs', 'readwrite').add({
-          name: file.name.replace(/\.[^.]+$/, ''),
-          file,
-          liked: false
-        })
-      );
-    }
+  currentSong = song;
+  currentIndex = songs.findIndex(item => item.id === song.id);
 
-    $('msg').textContent = `${audioFiles.length} song(s) added successfully.`;
-    await load();
-  } catch (error) {
-    console.error(error);
-    $('msg').textContent =
-      'Could not save all songs. Your browser may be out of storage.';
-  }
-}
+  if (audio.src) URL.revokeObjectURL(audio.src);
 
-// PLAYBACK
-function play(id) {
-  const song = songs.find(item => item.id === id);
-  if (!song) return;
-
-  current = id;
-
-  if (audioURL) URL.revokeObjectURL(audioURL);
-
-  audioURL = URL.createObjectURL(song.file);
-  audio.src = audioURL;
-
+  audio.src = URL.createObjectURL(song.file);
   audio.play().catch(error => {
-    console.error(error);
-    $('msg').textContent = `Could not play "${song.name}".`;
+    console.error("Playback error:", error);
+    showMessage("Unable to play this audio file.");
   });
 
-  $('now').textContent = song.name;
-
-  if ('mediaSession' in navigator && 'MediaMetadata' in window) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: song.name,
-      artist: 'LLPS Music'
-    });
-  }
-
-  loadLyricsForSong(song.name);
-  render();
+  $("now").textContent = song.name;
+  renderSongs();
+  updateMediaSession();
+  loadLyricsForSong(song);
 }
 
-function step(direction, ended = false) {
-  const available = queue.filter(id =>
-    songs.some(song => song.id === id)
-  );
+function stopPlayback() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
 
-  if (!available.length) return;
+  currentSong = null;
+  currentIndex = -1;
 
-  let index = available.indexOf(current) + direction;
+  $("now").textContent = "Nothing playing";
+  $("play").textContent = "▶";
 
-  if (shuffle && available.length > 1) {
-    do {
-      index = Math.floor(Math.random() * available.length);
-    } while (available[index] === current);
-  } else if (ended && !repeat && index >= available.length) {
+  renderSongs();
+  clearLyrics();
+}
+
+function playNext() {
+  if (!songs.length) return;
+
+  if (shuffle) {
+    const choices = songs.filter(song => song.id !== currentSong?.id);
+    if (!choices.length) return;
+    playSong(choices[Math.floor(Math.random() * choices.length)]);
     return;
   }
 
-  if (index < 0) index = available.length - 1;
-  if (index >= available.length) index = 0;
+  const nextIndex = currentIndex + 1;
 
-  play(available[index]);
-}
-
-function toggle() {
-  if (current === null) {
-    queue = visible().map(song => song.id);
-    if (queue.length) play(queue[0]);
+  if (nextIndex >= songs.length) {
+    if (repeat) {
+      playSong(songs[0]);
+    }
     return;
   }
 
-  if (audio.paused) {
-    audio.play().catch(() => {});
-  } else {
-    audio.pause();
-  }
+  playSong(songs[nextIndex]);
 }
 
-// PLAYLISTS
-$('newList').onclick = async () => {
-  const name = prompt('Playlist name')?.trim();
-  if (!name) return;
+function playPrevious() {
+  if (!songs.length) return;
 
-  const id = await request(
-    store('lists', 'readwrite').add({
-      name,
-      songs: []
-    })
-  );
-
-  view = id;
-  await load();
-};
-
-$('delList').onclick = async () => {
-  if (typeof view !== 'number') return;
-  if (!confirm('Delete this playlist?')) return;
-
-  await request(store('lists', 'readwrite').delete(view));
-
-  view = 'all';
-  await load();
-};
-
-// PLAYER CONTROLS
-$('add').onclick = () => $('file').click();
-
-$('file').onchange = event => {
-  addFiles(event.target.files);
-  event.target.value = '';
-};
-
-$('search').oninput = render;
-
-$('play').onclick = toggle;
-$('next').onclick = () => step(1);
-
-$('prev').onclick = () => {
   if (audio.currentTime > 3) {
     audio.currentTime = 0;
-  } else {
-    step(-1);
-  }
-};
-
-$('shuffle').onclick = () => {
-  shuffle = !shuffle;
-  $('shuffle').classList.toggle('on', shuffle);
-};
-
-$('repeat').onclick = () => {
-  repeat = !repeat;
-  $('repeat').classList.toggle('on', repeat);
-};
-
-$('vol').oninput = event => {
-  audio.volume = Number(event.target.value);
-};
-
-audio.volume = 0.8;
-
-$('seek').oninput = event => {
-  if (audio.duration) {
-    audio.currentTime =
-      Number(event.target.value) / 100 * audio.duration;
-  }
-};
-
-audio.ontimeupdate = () => {
-  $('time').textContent = clock(audio.currentTime);
-  $('dur').textContent = clock(audio.duration);
-
-  $('seek').value = audio.duration
-    ? audio.currentTime / audio.duration * 100
-    : 0;
-};
-
-audio.onplay = () => $('play').textContent = '⏸';
-audio.onpause = () => $('play').textContent = '▶';
-audio.onended = () => step(1, true);
-
-// KEYBOARD
-addEventListener('keydown', event => {
-  if (
-    event.code === 'Space' &&
-    !['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(event.target.tagName)
-  ) {
-    event.preventDefault();
-    toggle();
-  }
-
-  if (event.key === 'Escape') closeArtistProfile();
-});
-
-// DRAG AND DROP
-addEventListener('dragover', event => event.preventDefault());
-
-addEventListener('drop', event => {
-  event.preventDefault();
-  addFiles(event.dataTransfer.files);
-});
-
-// MEDIA SESSION
-if ('mediaSession' in navigator) {
-  try {
-    navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
-    navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
-  } catch (error) {
-    console.warn('Media session controls unavailable:', error);
-  }
-}
-
-// LYRICS
-function parseLrc(text) {
-  const output = [];
-
-  for (const line of text.split(/\r?\n/)) {
-    const tags = [...line.matchAll(
-      /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g
-    )];
-
-    const words = line.replace(/\[[^\]]+\]/g, '').trim();
-    if (!words) continue;
-
-    for (const tag of tags) {
-      output.push({
-        time:
-          Number(tag[1]) * 60 +
-          Number(tag[2]) +
-          Number((tag[3] || '0').padEnd(3, '0')) / 1000,
-        text: words
-      });
-    }
-  }
-
-  return output.sort((a, b) => a.time - b.time);
-}
-
-function showLyrics() {
-  const display = $('lyricLines');
-  if (!display) return;
-
-  let active = -1;
-
-  lyricLines.forEach((line, index) => {
-    if (audio.currentTime >= line.time) active = index;
-  });
-
-  if (!lyricLines.length) {
-    display.innerHTML =
-      '<p class="lyrics-muted">Import a timed .LRC file to follow your music.</p>';
     return;
   }
 
-  display.replaceChildren();
+  const previousIndex = currentIndex - 1;
+  playSong(songs[previousIndex < 0 ? songs.length - 1 : previousIndex]);
+}
 
-  lyricLines.forEach((line, index) => {
-    const paragraph = document.createElement('p');
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds)) return "0:00";
 
-    paragraph.className =
-      'lyric-line' + (index === active ? ' active' : '');
+  const minutes = Math.floor(seconds / 60);
+  const remaining = Math.floor(seconds % 60);
 
-    paragraph.textContent = line.text;
-    display.append(paragraph);
-  });
+  return `${minutes}:${String(remaining).padStart(2, "0")}`;
+}
 
-  const activeLine = display.querySelector('.active');
+function updatePlayer() {
+  $("play").textContent = audio.paused ? "▶" : "Ⅱ";
 
-  if (activeLine) {
-    activeLine.scrollIntoView({
-      block: 'center',
-      behavior: 'smooth'
-    });
+  $("time").textContent = formatTime(audio.currentTime);
+  $("dur").textContent = formatTime(audio.duration);
+
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    $("seek").value =
+      (audio.currentTime / audio.duration) * 100;
   }
+
+  syncLyrics();
 }
 
-function loadLyricsForSong(name) {
-  const key = name.toLowerCase().replace(/\.[^.]+$/, '');
+function updateMediaSession() {
+  if (!("mediaSession" in navigator) || !currentSong) return;
 
-  const match = Object.keys(lyricFiles).find(
-    item => item.toLowerCase().replace(/\.[^.]+$/, '') === key
-  );
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: currentSong.name,
+    artist: currentSong.artist || "Unknown artist",
+    album: "LLPS Music"
+  });
 
-  lyricLines = match ? lyricFiles[match] : [];
-  showLyrics();
+  navigator.mediaSession.setActionHandler("play", () => audio.play());
+  navigator.mediaSession.setActionHandler("pause", () => audio.pause());
+  navigator.mediaSession.setActionHandler("previoustrack", playPrevious);
+  navigator.mediaSession.setActionHandler("nexttrack", playNext);
 }
 
-if ($('lyricFile')) {
-  $('lyricFile').addEventListener('change', async event => {
-    const file = event.target.files[0];
-    if (!file) return;
+/* 7. LYRICS */
 
-    const parsed = parseLrc(await file.text());
+function parseLRC(content) {
+  const lines = [];
 
-    if (!parsed.length) {
-      $('lyricStatus').textContent =
-        'No timed lyrics found. Check the .LRC format.';
-      return;
-    }
+  content.split(/\r?\n/).forEach(line => {
+    const matches = [...line.matchAll(/\[(\d{2}):(\d{2}(?:\.\d{1,3})?)\]/g)];
 
-    const name = file.name.replace(/\.lrc$/i, '');
+    const text = line.replace(/\[(\d{2}):(\d{2}(?:\.\d{1,3})?)\]/g, "").trim();
 
-    lyricFiles[name] = parsed;
-    localStorage.setItem('llps-lyrics', JSON.stringify(lyricFiles));
+    matches.forEach(match => {
+      const time = Number(match[1]) * 60 + Number(match[2]);
 
-    lyricLines = parsed;
+      if (text) lines.push({ time, text });
+    });
+  });
 
-    $('lyricStatus').textContent =
-      `Loaded ${parsed.length} timed lines from ${file.name}.`;
+  return lines.sort((a, b) => a.time - b.time);
+}
 
-    showLyrics();
-    event.target.value = '';
+async function importLyrics(file) {
+  if (!file) return;
+
+  const content = await file.text();
+  const parsed = parseLRC(content);
+
+  if (!parsed.length) {
+    $("lyricStatus").textContent =
+      "No timed lyrics were found in that file.";
+    return;
+  }
+
+  const key = currentSong
+    ? `llps-lyrics-${currentSong.id}`
+    : "llps-lyrics-default";
+
+  localStorage.setItem(key, JSON.stringify(parsed));
+
+  lyrics = parsed;
+  renderLyrics();
+
+  $("lyricStatus").textContent =
+    `Imported ${parsed.length} timed lyric lines. Saved locally.`;
+}
+
+function loadLyricsForSong(song) {
+  const saved = localStorage.getItem(`llps-lyrics-${song.id}`);
+
+  lyrics = saved ? JSON.parse(saved) : [];
+
+  renderLyrics();
+
+  $("lyricStatus").textContent = lyrics.length
+    ? "Lyrics loaded from your local library."
+    : "No lyrics imported for this song yet.";
+}
+
+function clearLyrics() {
+  lyrics = [];
+  renderLyrics();
+
+  $("lyricStatus").textContent =
+    "Your lyrics are saved locally for offline use.";
+}
+
+function renderLyrics() {
+  const container = $("lyricLines");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  if (!lyrics.length) {
+    const empty = document.createElement("p");
+    empty.className = "lyrics-muted";
+    empty.textContent = "Import an .LRC file to see synced lyrics.";
+    container.appendChild(empty);
+    return;
+  }
+
+  lyrics.forEach((line, index) => {
+    const paragraph = document.createElement("p");
+    paragraph.className = "lyric-line";
+    paragraph.textContent = line.text;
+    paragraph.dataset.index = index;
+    container.appendChild(paragraph);
   });
 }
 
-audio.addEventListener('timeupdate', showLyrics);
+function syncLyrics() {
+  if (!lyrics.length) return;
 
-// ==========================================
-// ARTIST PROFILES
-// ==========================================
+  let activeIndex = -1;
 
-function installArtistStyles() {
-  const style = document.createElement('style');
+  for (let i = 0; i < lyrics.length; i++) {
+    if (audio.currentTime >= lyrics[i].time) {
+      activeIndex = i;
+    } else {
+      break;
+    }
+  }
+
+  document.querySelectorAll(".lyric-line").forEach((line, index) => {
+    const active = index === activeIndex;
+    line.classList.toggle("active", active);
+
+    if (active) {
+      line.scrollIntoView({
+        behavior: "smooth",
+        block: "center"
+      });
+    }
+  });
+}
+
+/* 8. ARTIST PROFILE DESIGN */
+
+function createArtistStyles() {
+  if ($("artistProfileStyles")) return;
+
+  const style = document.createElement("style");
+  style.id = "artistProfileStyles";
 
   style.textContent = `
-    #artist-profile {
+    #artistProfile {
       position: fixed;
       inset: 0;
       z-index: 200;
-      background: #0b0910;
-      color: white;
-      overflow-y: auto;
       display: none;
-      animation: artistFade .2s ease;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: #050308dd;
+      backdrop-filter: blur(12px);
     }
 
-    @keyframes artistFade {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+    #artistProfile.open {
+      display: flex;
     }
 
-    .artist-profile-banner {
-      height: 390px;
+    .artist-modal {
+      width: min(900px, 100%);
+      max-height: 92vh;
+      overflow-y: auto;
+      background: #15111c;
+      border: 1px solid #3c2b50;
+      border-radius: 18px;
+      position: relative;
+      scrollbar-width: thin;
+    }
+
+    .artist-banner {
+      height: 300px;
       position: relative;
       background-size: cover;
       background-position: center 35%;
-      display: flex;
-      align-items: end;
-      padding: 35px clamp(20px, 6vw, 80px);
-      isolation: isolate;
+      overflow: hidden;
     }
 
-    .artist-profile-banner:after {
+    .artist-banner:after {
       content: "";
       position: absolute;
       inset: 0;
-      z-index: -1;
-      background: linear-gradient(0deg,#0b0910 0%,#0b091088 45%,#0002 100%);
+      background: linear-gradient(0deg,#15111c 0%,#15111c22 75%);
     }
 
-    .artist-profile-close {
+    .artist-close {
       position: absolute;
-      top: 22px;
-      right: 25px;
+      right: 17px;
+      top: 17px;
       z-index: 5;
-      width: 42px;
-      height: 42px;
+      width: 39px;
+      height: 39px;
       border-radius: 50%;
-      background: #100d16dd;
       color: white;
-      font-size: 23px;
-      cursor: pointer;
-      border: 1px solid #ffffff30;
+      background: #09070baa;
+      font-size: 24px;
     }
 
-    .artist-profile-heading {
-      display: flex;
-      align-items: end;
-      gap: 25px;
+    .artist-profile-content {
       position: relative;
+      padding: 0 32px 32px;
+      margin-top: -78px;
       z-index: 2;
-      width: 100%;
     }
 
     .artist-profile-picture {
-      width: 165px;
-      height: 165px;
-      border-radius: 13px;
+      width: 142px;
+      height: 142px;
       object-fit: cover;
-      box-shadow: 0 10px 40px #0008;
-      border: 1px solid #ffffff25;
-      flex-shrink: 0;
+      border-radius: 50%;
+      border: 5px solid #15111c;
+      background: #30223f;
+      box-shadow: 0 8px 30px #0008;
     }
 
-    .artist-profile-verified {
-      font-size: 12px;
-      font-weight: 700;
-      color: #e1d0ff;
-      margin-bottom: 10px;
+    .artist-profile-name {
+      font-size: clamp(34px,5vw,52px);
+      font-weight: 900;
+      letter-spacing: -2px;
+      margin: 17px 0 4px;
     }
 
-    .artist-profile-heading h1 {
-      font-size: clamp(38px, 7vw, 76px);
-      line-height: 1;
-      letter-spacing: -3px;
-      margin: 0 0 12px;
+    .artist-verified {
+      color: #ad7aff;
+      font-size: 19px;
+      vertical-align: middle;
     }
 
-    .artist-profile-heading p {
-      margin: 0;
-      color: #e2dce9;
+    .artist-meta {
+      color: #b7aabe;
+      margin-bottom: 20px;
     }
 
-    .artist-profile-body {
-      padding: 25px clamp(20px, 6vw, 80px) 80px;
-      max-width: 1100px;
+    .artist-listeners {
+      font-size: 14px;
+      color: #fff;
+      margin: 17px 0 23px;
     }
 
-    .artist-profile-controls {
+    .artist-listeners strong {
+      color: #c5a2ff;
+      font-size: 22px;
+      display: block;
+      margin-bottom: 3px;
+    }
+
+    .artist-bio {
+      max-width: 720px;
+      color: #c5bdcd;
+      line-height: 1.8;
+      margin: 14px 0 28px;
+    }
+
+    .artist-track-heading {
+      font-size: 22px;
+      margin: 24px 0 12px;
+    }
+
+    .artist-track {
       display: flex;
+      justify-content: space-between;
       align-items: center;
-      gap: 15px;
-      margin-bottom: 35px;
-      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 9px;
+      color: #eee;
+      background: #ffffff08;
+      margin: 5px 0;
     }
 
-    .artist-profile-play {
+    .artist-track button {
+      background: #30223f;
+      color: #d9c4ff;
+      border-radius: 20px;
+      padding: 7px 13px;
+      font-size: 12px;
+    }
+
+    .artist-track button:hover {
+      background: #493263;
+    }
+
+    .artist-profile-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 18px 0;
+    }
+
+    .artist-profile-actions a {
+      display: inline-block;
+      text-decoration: none;
       background: #ad7aff;
       color: #160d20;
-      border-radius: 30px;
-      padding: 14px 27px;
-      font-weight: 850;
-      font-size: 15px;
-      cursor: pointer;
+      font-weight: 800;
+      padding: 11px 20px;
+      border-radius: 25px;
     }
 
-    .artist-profile-spotify {
-      color: #d4baff;
-      text-decoration: none;
-      font-weight: 750;
-      padding: 12px 18px;
-      border: 1px solid #49365e;
-      border-radius: 30px;
-    }
-
-    .artist-profile-stats {
-      display: flex;
-      gap: 45px;
-      flex-wrap: wrap;
-      padding: 24px 0;
-      border-top: 1px solid #ffffff18;
-      border-bottom: 1px solid #ffffff18;
-      margin-bottom: 30px;
-    }
-
-    .artist-profile-stat strong {
-      display: block;
-      font-size: 28px;
-      letter-spacing: -.8px;
-    }
-
-    .artist-profile-stat span {
-      display: block;
-      color: #a49aaf;
-      font-size: 12px;
-      margin-top: 5px;
-    }
-
-    .artist-profile-body h2 {
-      font-size: 23px;
-      margin: 0 0 13px;
-    }
-
-    .artist-profile-bio {
-      color: #c5bdce;
-      line-height: 1.85;
-      max-width: 760px;
-      font-size: 15px;
-    }
-
-    .artist-profile-updated {
-      color: #8c8198;
+    .artist-profile-actions span {
+      color: #93889d;
+      align-self: center;
       font-size: 11px;
-      margin-top: 12px;
     }
 
     @media(max-width:600px) {
-      .artist-profile-banner {
-        height: 350px;
-        padding: 20px;
+      #artistProfile {
+        padding: 7px;
       }
 
-      .artist-profile-heading {
-        gap: 15px;
-        align-items: end;
+      .artist-modal {
+        max-height: 96vh;
+      }
+
+      .artist-banner {
+        height: 220px;
+      }
+
+      .artist-profile-content {
+        padding: 0 18px 24px;
+        margin-top: -62px;
       }
 
       .artist-profile-picture {
-        width: 105px;
-        height: 105px;
+        width: 115px;
+        height: 115px;
       }
 
-      .artist-profile-heading h1 {
-        font-size: 37px;
-        letter-spacing: -1.5px;
-      }
-
-      .artist-profile-heading p {
-        font-size: 12px;
-      }
-
-      .artist-profile-stats {
-        gap: 25px;
-      }
-
-      .artist-profile-stat strong {
-        font-size: 23px;
+      .artist-profile-name {
+        font-size: 35px;
       }
     }
   `;
 
-  document.head.append(style);
+  document.head.appendChild(style);
 }
 
-function createArtistProfile() {
-  if ($('artist-profile')) return;
+function createArtistModal() {
+  if ($("artistProfile")) return;
 
-  const profile = document.createElement('section');
-  profile.id = 'artist-profile';
+  const modal = document.createElement("div");
+  modal.id = "artistProfile";
 
-  profile.innerHTML = `
-    <button class="artist-profile-close" aria-label="Close profile">×</button>
-    <div class="artist-profile-banner" id="artist-banner">
-      <div class="artist-profile-heading">
-        <img class="artist-profile-picture" id="artist-picture" alt="">
-        <div>
-          <div class="artist-profile-verified">✓ Verified artist</div>
-          <h1 id="artist-name"></h1>
-          <p id="artist-genre"></p>
+  modal.innerHTML = `
+    <div class="artist-modal" role="dialog" aria-modal="true"
+         aria-label="Artist profile">
+      <button class="artist-close" id="closeArtist" aria-label="Close">×</button>
+      <div class="artist-banner" id="artistBanner"></div>
+
+      <div class="artist-profile-content">
+        <img class="artist-profile-picture" id="artistPicture" alt="">
+        <h1 class="artist-profile-name" id="artistName"></h1>
+        <div class="artist-meta" id="artistMeta"></div>
+
+        <div class="artist-profile-actions">
+          <a id="artistSpotify" href="#" target="_blank"
+             rel="noopener noreferrer">Open on Spotify ↗</a>
         </div>
-      </div>
-    </div>
 
-    <div class="artist-profile-body">
-      <div class="artist-profile-controls">
-        <button class="artist-profile-play" id="artist-play">▶ Play artist</button>
-        <a class="artist-profile-spotify" id="artist-spotify" target="_blank" rel="noopener">Open on Spotify ↗</a>
-      </div>
-
-      <div class="artist-profile-stats">
-        <div class="artist-profile-stat">
-          <strong id="artist-listeners"></strong>
-          <span>Monthly listeners on Spotify</span>
+        <div class="artist-listeners">
+          <strong id="artistListeners"></strong>
+          Monthly listeners on Spotify
+          <div id="artistListenerDate"></div>
         </div>
-        <div class="artist-profile-stat">
-          <strong id="artist-location"></strong>
-          <span>Origin</span>
-        </div>
-      </div>
 
-      <h2>About</h2>
-      <p class="artist-profile-bio" id="artist-bio"></p>
-      <p class="artist-profile-updated" id="artist-updated"></p>
+        <h2>About</h2>
+        <p class="artist-bio" id="artistBio"></p>
+
+        <h2 class="artist-track-heading">Popular tracks</h2>
+        <div id="artistTracks"></div>
+      </div>
     </div>
   `;
 
-  document.body.append(profile);
+  document.body.appendChild(modal);
 
-  profile.querySelector('.artist-profile-close').onclick = closeArtistProfile;
+  $("closeArtist").onclick = closeArtistProfile;
 
-  profile.addEventListener('click', event => {
-    if (event.target === profile) closeArtistProfile();
+  modal.addEventListener("click", event => {
+    if (event.target === modal) closeArtistProfile();
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeArtistProfile();
   });
 }
 
-let activeArtist = null;
-
 function openArtistProfile(name) {
-  const artist = artists[name];
+  const artist = ARTISTS[name];
   if (!artist) return;
 
-  activeArtist = name;
+  currentArtist = name;
 
-  createArtistProfile();
+  $("artistBanner").style.backgroundImage =
+    `linear-gradient(0deg,#15111c 0%,transparent 80%),url("${artist.banner}")`;
 
-  $('artist-name').textContent = name;
-  $('artist-genre').textContent = artist.genre;
-  $('artist-listeners').textContent = artist.listeners;
-  $('artist-location').textContent = artist.location;
-  $('artist-bio').textContent = artist.bio;
-  $('artist-updated').textContent =
-    `Monthly listener figure last checked: ${artist.updated}. Figures change over time.`;
+  $("artistPicture").src = artist.image;
+  $("artistPicture").alt = `${name} profile picture`;
 
-  $('artist-picture').src = artist.image;
-  $('artist-picture').alt = `${name} portrait`;
+  $("artistName").innerHTML =
+    `${name} <span class="artist-verified" title="Verified artist">●</span>`;
 
-  $('artist-banner').style.backgroundImage =
-    `linear-gradient(0deg,#0b0910 0%,transparent 100%), url("${artist.image}")`;
+  $("artistMeta").textContent =
+    `${artist.genre} · ${artist.location}`;
 
-  $('artist-spotify').href = artist.spotify;
+  $("artistListeners").textContent = artist.listeners;
+  $("artistListenerDate").textContent =
+    `Snapshot: ${artist.listenerDate}`;
 
-  $('artist-play').onclick = () => {
-    const matchingSongs = songs.filter(song =>
-      song.name.toLowerCase().includes(name.toLowerCase()) ||
-      song.artist?.toLowerCase() === name.toLowerCase()
-    );
+  $("artistBio").textContent = artist.bio;
+  $("artistSpotify").href = artist.spotify;
 
-    if (!matchingSongs.length) {
-      alert(`You haven't added any ${name} songs to your LLPS library yet.`);
-      return;
-    }
+  const tracksContainer = $("artistTracks");
+  tracksContainer.innerHTML = "";
 
-    queue = matchingSongs.map(song => song.id);
-    play(queue[0]);
-    closeArtistProfile();
-  };
+  artist.tracks.forEach((track, index) => {
+    const row = document.createElement("div");
+    row.className = "artist-track";
 
-  $('artist-profile').style.display = 'block';
-  document.body.style.overflow = 'hidden';
+    const title = document.createElement("span");
+    title.textContent = `${index + 1}.  ${track}`;
+
+    const button = document.createElement("button");
+    button.textContent = "Play from library";
+
+    button.onclick = () => {
+      const match = songs.find(song =>
+        song.name.toLowerCase().includes(track.toLowerCase()) &&
+        (
+          song.artist.toLowerCase().includes(name.toLowerCase()) ||
+          song.artist.toLowerCase() === "unknown artist"
+        )
+      );
+
+      if (match) {
+        closeArtistProfile();
+        playSong(match);
+      } else {
+        button.textContent = "Not in your library";
+      }
+    };
+
+    row.append(title, button);
+    tracksContainer.appendChild(row);
+  });
+
+  $("artistProfile").classList.add("open");
+  document.body.style.overflow = "hidden";
 }
 
 function closeArtistProfile() {
-  const profile = $('artist-profile');
-  if (!profile) return;
-
-  profile.style.display = 'none';
-  document.body.style.overflow = '';
+  $("artistProfile")?.classList.remove("open");
+  document.body.style.overflow = "";
 }
 
-function setupArtistCards() {
-  document.querySelectorAll('[data-artist]').forEach(card => {
-    card.addEventListener('click', () => {
-      const name = card.dataset.artist;
+/* 9. SUPABASE AUTHENTICATION */
 
-      document.querySelectorAll('[data-artist]').forEach(item =>
-        item.classList.toggle('artist-selected', item === card)
-      );
+function createAuthStyles() {
+  if ($("llpsAuthStyles")) return;
 
-      if ($('artistNotice')) {
-        $('artistNotice').textContent = `${name} artist profile opened.`;
+  const style = document.createElement("style");
+  style.id = "llpsAuthStyles";
+
+  style.textContent = `
+    #llps-auth {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: #0b0910;
+      z-index: 100;
+    }
+
+    #llps-auth[hidden] {
+      display: none !important;
+    }
+
+    .auth-card {
+      width: min(420px,100%);
+      padding: 32px;
+      color: white;
+      background: #191420;
+      border: 1px solid #49365f;
+      border-radius: 18px;
+      box-shadow: 0 25px 100px #000a;
+    }
+
+    .auth-card h2 {
+      font-size: 29px;
+      margin: 0 0 8px;
+    }
+
+    .auth-card p {
+      color: #a49aaf;
+      line-height: 1.6;
+    }
+
+    .auth-card input {
+      width: 100%;
+      margin: 7px 0;
+      padding: 13px;
+      border-radius: 9px;
+      border: 1px solid #49365f;
+      background: #0e0b13;
+      color: white;
+      outline: none;
+    }
+
+    .auth-card button {
+      width: 100%;
+      margin-top: 12px;
+      padding: 13px;
+      border-radius: 30px;
+      background: #ad7aff;
+      color: #170d22;
+      font-weight: 850;
+    }
+
+    .auth-switch {
+      background: transparent !important;
+      color: #c5a2ff !important;
+      margin-top: 5px !important;
+    }
+
+    #authMessage {
+      min-height: 20px;
+      font-size: 13px;
+      color: #c5a2ff;
+    }
+
+    #llps-account {
+      position: fixed;
+      top: 16px;
+      right: 18px;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: #211a2b;
+      border: 1px solid #49375d;
+      border-radius: 30px;
+      padding: 8px 13px;
+      color: white;
+    }
+
+    #llps-account button {
+      background: #ad7aff;
+      color: #170d22;
+      border-radius: 20px;
+      padding: 7px 13px;
+      font-weight: 800;
+    }
+
+    @media(max-width:850px) {
+      #llps-account {
+        position: static;
+        margin: 8px;
+        justify-content: space-between;
       }
+    }
+  `;
 
-      openArtistProfile(name);
+  document.head.appendChild(style);
+}
+
+function createAuthUI() {
+  if (!$("llps-auth")) {
+    const auth = document.createElement("div");
+    auth.id = "llps-auth";
+
+    auth.innerHTML = `
+      <div class="auth-card">
+        <h2 id="authHeading">Welcome back.</h2>
+        <p id="authDescription">
+          Sign in to your LLPS Music account.
+        </p>
+
+        <form id="authForm">
+          <input id="authEmail" type="email"
+                 placeholder="Email address" required>
+          <input id="authPassword" type="password"
+                 placeholder="Password" minlength="6" required>
+          <button type="submit" id="authSubmit">Sign in</button>
+        </form>
+
+        <button class="auth-switch" id="authSwitch" type="button">
+          Create an account
+        </button>
+
+        <p id="authMessage" role="status"></p>
+      </div>
+    `;
+
+    document.body.appendChild(auth);
+  }
+
+  if (!$("llps-account")) {
+    const account = document.createElement("div");
+    account.id = "llps-account";
+    account.hidden = true;
+
+    account.innerHTML = `
+      <span id="accountEmail"></span>
+      <button id="signOut" type="button">Sign out</button>
+    `;
+
+    document.body.appendChild(account);
+  }
+
+  $("authForm").addEventListener("submit", authSubmit);
+  $("authSwitch").addEventListener("click", toggleAuthMode);
+  $("signOut").addEventListener("click", signOut);
+}
+
+let isSignUp = false;
+
+function toggleAuthMode() {
+  isSignUp = !isSignUp;
+
+  $("authHeading").textContent =
+    isSignUp ? "Create your account." : "Welcome back.";
+
+  $("authDescription").textContent =
+    isSignUp
+      ? "Join LLPS Music and access your account."
+      : "Sign in to your LLPS Music account.";
+
+  $("authSubmit").textContent =
+    isSignUp ? "Create account" : "Sign in";
+
+  $("authSwitch").textContent =
+    isSignUp ? "Already have an account? Sign in" : "Create an account";
+
+  $("authMessage").textContent = "";
+}
+
+async function authSubmit(event) {
+  event.preventDefault();
+
+  const email = $("authEmail").value.trim();
+  const password = $("authPassword").value;
+  const button = $("authSubmit");
+  const message = $("authMessage");
+
+  button.disabled = true;
+  button.textContent = "Please wait...";
+  message.textContent = "";
+
+  try {
+    let result;
+
+    if (isSignUp) {
+      result = await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin +
+            window.location.pathname
+        }
+      });
+    } else {
+      result = await supabaseClient.auth.signInWithPassword({
+        email,
+        password
+      });
+    }
+
+    if (result.error) throw result.error;
+
+    if (isSignUp && !result.data.session) {
+      message.textContent =
+        "Check your email and confirm your account before signing in.";
+    } else if (result.data.session) {
+      await updateAuthState(result.data.session.user);
+    }
+  } catch (error) {
+    message.textContent = error.message || "Authentication failed.";
+  } finally {
+    button.disabled = false;
+    button.textContent = isSignUp ? "Create account" : "Sign in";
+  }
+}
+
+async function updateAuthState(user) {
+  currentUser = user || null;
+
+  const auth = $("llps-auth");
+  const account = $("llps-account");
+
+  if (currentUser) {
+    auth.hidden = true;
+    account.hidden = false;
+    $("accountEmail").textContent = currentUser.email || "LLPS account";
+  } else {
+    auth.hidden = false;
+    account.hidden = true;
+  }
+}
+
+async function signOut() {
+  const { error } = await supabaseClient.auth.signOut();
+
+  if (error) {
+    alert(error.message);
+    return;
+  }
+
+  await updateAuthState(null);
+}
+
+async function llpsAuth() {
+  const { data, error } = await supabaseClient.auth.getSession();
+
+  if (error) {
+    console.error("Session error:", error);
+  }
+
+  await updateAuthState(data?.session?.user || null);
+
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    updateAuthState(session?.user || null);
+  });
+}
+
+/* 10. EVENT LISTENERS */
+
+function setupEvents() {
+  $("add").onclick = () => $("file").click();
+
+  $("file").addEventListener("change", async event => {
+    await importMusic(event.target.files);
+    event.target.value = "";
+  });
+
+  $("newList").onclick = createPlaylist;
+  $("delList").onclick = removePlaylist;
+
+  $("search").addEventListener("input", renderSongs);
+
+  $("play").onclick = () => {
+    if (!currentSong) {
+      if (songs.length) playSong(songs[0]);
+      return;
+    }
+
+    if (audio.paused) audio.play();
+    else audio.pause();
+  };
+
+  $("next").onclick = playNext;
+  $("prev").onclick = playPrevious;
+
+  $("shuffle").onclick = () => {
+    shuffle = !shuffle;
+    $("shuffle").classList.toggle("on", shuffle);
+  };
+
+  $("repeat").onclick = () => {
+    repeat = !repeat;
+    $("repeat").classList.toggle("on", repeat);
+  };
+
+  $("vol").addEventListener("input", event => {
+    audio.volume = Number(event.target.value);
+  });
+
+  audio.volume = Number($("vol").value);
+
+  $("seek").addEventListener("input", event => {
+    if (Number.isFinite(audio.duration)) {
+      audio.currentTime =
+        (Number(event.target.value) / 100) * audio.duration;
+    }
+  });
+
+  audio.addEventListener("timeupdate", updatePlayer);
+  audio.addEventListener("loadedmetadata", updatePlayer);
+  audio.addEventListener("play", updatePlayer);
+  audio.addEventListener("pause", updatePlayer);
+  audio.addEventListener("ended", playNext);
+
+  $("lyricFile").addEventListener("change", async event => {
+    await importLyrics(event.target.files[0]);
+    event.target.value = "";
+  });
+
+  document.querySelectorAll("[data-artist]").forEach(button => {
+    button.addEventListener("click", () => {
+      openArtistProfile(button.dataset.artist);
     });
   });
 }
 
-// ==========================================
-// SUPABASE AUTHENTICATION
-// ==========================================
-
-function showLogin() {
-  let panel = $('llps-auth');
-
-  if (!panel) {
-    panel = document.createElement('section');
-    panel.id = 'llps-auth';
-
-    panel.innerHTML = `
-      <div class="auth-card">
-        <h2>LLPS Music</h2>
-        <p>Sign in or create your account.</p>
-        <input id="auth-email" type="email" placeholder="Email address">
-        <input id="auth-password" type="password" placeholder="Password">
-        <button id="auth-signin">Sign in</button>
-        <button id="auth-signup">Create account</button>
-        <p id="auth-message"></p>
-      </div>
-    `;
-
-    document.body.append(panel);
-
-    $('auth-signin').onclick = () => authSubmit('signin');
-    $('auth-signup').onclick = () => authSubmit('signup');
-  }
-
-  panel.style.display = 'grid';
-}
-
-function showAccount(user) {
-  const panel = $('llps-auth');
-  if (panel) panel.style.display = 'none';
-
-  let account = $('llps-account');
-
-  if (!account) {
-    account = document.createElement('div');
-    account.id = 'llps-account';
-    document.body.append(account);
-  }
-
-  account.innerHTML = `
-    <span id="llps-account-email"></span>
-    <button id="llps-logout">Log out</button>
-  `;
-
-  $('llps-account-email').textContent = user.email || '';
-
-  $('llps-logout').onclick = async () => {
-    const { error } = await supabaseClient.auth.signOut();
-    if (error) alert(error.message);
-  };
-}
-
-async function authSubmit(action) {
-  if (!supabaseClient) {
-    $('auth-message').textContent = 'Authentication is unavailable.';
-    return;
-  }
-
-  const email = $('auth-email').value.trim();
-  const password = $('auth-password').value;
-  const message = $('auth-message');
-
-  if (!email || !password) {
-    message.textContent = 'Enter your email and password.';
-    return;
-  }
-
-  message.textContent = 'Please wait...';
-
-  const result = action === 'signup'
-    ? await supabaseClient.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: 'https://meriq61.github.io/LLPS-MUSIC-APP/'
-        }
-      })
-    : await supabaseClient.auth.signInWithPassword({
-        email,
-        password
-      });
-
-  if (result.error) {
-    message.textContent = result.error.message;
-  } else if (action === 'signup') {
-    message.textContent =
-      'Account created! Check your email to confirm it.';
-  } else {
-    message.textContent = 'Signed in successfully.';
-    showAccount(result.data.user);
-  }
-}
-
-async function llpsAuth() {
-  if (!supabaseClient) {
-    console.warn('Supabase could not load. Music remains available locally.');
-    return;
-  }
-
-  const { data, error } = await supabaseClient.auth.getSession();
-
-  if (error) console.error('Authentication error:', error);
-
-  if (data?.session) {
-    showAccount(data.session.user);
-  } else {
-    showLogin();
-  }
-
-  supabaseClient.auth.onAuthStateChange((_event, session) => {
-    if (session) {
-      showAccount(session.user);
-    } else {
-      const account = $('llps-account');
-      if (account) account.remove();
-      showLogin();
-    }
-  });
-}
-
-// ==========================================
-// START APP
-// ==========================================
+/* 11. START APP */
 
 async function startLLPS() {
+  createArtistStyles();
+  createArtistModal();
+  createAuthStyles();
+  createAuthUI();
+
+  setupEvents();
+
   try {
-    installArtistStyles();
-    createArtistProfile();
-    setupArtistCards();
-
-    await openDatabase();
-    await load();
-
-    if (navigator.storage?.persist) {
-      navigator.storage.persist().catch(() => {});
-    }
-
-    llpsAuth();
-
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(console.error);
-    }
+    await loadDatabase();
   } catch (error) {
-    console.error('LLPS failed to start:', error);
+    console.error("Database error:", error);
+    showMessage("Could not load your music library.");
+  }
 
-    if ($('msg')) {
-      $('msg').textContent = 'LLPS could not load. Please refresh.';
-    }
+  try {
+    await llpsAuth();
+  } catch (error) {
+    console.error("Authentication error:", error);
+    $("authMessage").textContent =
+      "Could not connect to your account. Check your Supabase settings.";
   }
 }
 
-startLLPS();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", startLLPS);
+} else {
+  startLLPS();
+}
