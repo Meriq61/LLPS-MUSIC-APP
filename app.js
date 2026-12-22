@@ -2,7 +2,7 @@
 // Replace the placeholder below with your existing Supabase publishable key.
 
 const SUPABASE_URL = 'https://obrywfeikgnetzycenvn.supabase.co';
-const SUPABASE_KEY = 'PASTE_YOUR_SUPABASE_PUBLISHABLE_KEY_HERE';
+const SUPABASE_KEY = 'sb_publishable_sCfE7J6Wxes9YEhouwo1Hg_fH759ITH';
 
 const supabaseClient = window.supabase.createClient(
   SUPABASE_URL,
