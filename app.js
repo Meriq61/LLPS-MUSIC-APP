@@ -88,5 +88,75 @@ async function authSubmit(action) {
     message.textContent = 'Account created! Check your email to confirm it.';
   }
 }
-
+const authStyle = document.createElement('style');
+authStyle.textContent = `
+#llps-auth {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: grid;
+  place-items: center;
+  background: #090b10;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+}
+.auth-card {
+  width: 100%;
+  max-width: 390px;
+  padding: 38px;
+  box-sizing: border-box;
+  background: #141821;
+  border: 1px solid #292f3c;
+  border-radius: 18px;
+  color: white;
+  text-align: center;
+}
+.auth-card h2 {
+  font-size: 30px;
+  margin-bottom: 8px;
+}
+.auth-card p {
+  color: #929baa;
+  margin-bottom: 24px;
+}
+.auth-card input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px;
+  margin: 12px 0;
+  border: 1px solid #303847;
+  border-radius: 9px;
+  background: #0c1018;
+  color: white;
+  font-size: 15px;
+}
+.auth-card button {
+  width: 100%;
+  padding: 13px;
+  margin-top: 12px;
+  border: none;
+  border-radius: 9px;
+  background: #6755e8;
+  color: white;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.auth-card button:hover {
+  background: #7969f0;
+}
+#auth-message {
+  margin-top: 18px;
+  font-size: 13px;
+}
+#llps-account {
+  position: fixed;
+  top: 15px;
+  right: 15px;
+  z-index: 1000;
+  color: white;
+}
+`;
+document.head.appendChild(authStyle);
 llpsAuth();
